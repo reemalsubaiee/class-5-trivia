@@ -1,60 +1,36 @@
 "use client";
 
-import { startTransition, useEffect, useRef, useState } from "react";
-import {
-  fetchFilmQuestions,
-  QUESTION_COUNT,
-  type Question,
-  type QuestionSource,
-} from "@/lib/trivia";
+import { startTransition, useEffect, useState } from "react";
+import { pickFilmQuestions, QUESTION_COUNT, type Question } from "@/lib/trivia";
 import { QuestionCard } from "./QuestionCard";
 import { ResultScreen } from "./ResultScreen";
 import { ScoreBoard } from "./ScoreBoard";
 
-type Status = "loading" | "playing" | "finished";
-type LoadResult = Awaited<ReturnType<typeof fetchFilmQuestions>>;
-
 export function TriviaGame() {
-  const [round, setRound] = useState(0);
-  const [status, setStatus] = useState<Status>("loading");
-  const [questions, setQuestions] = useState<Question[]>([]);
-  const [source, setSource] = useState<QuestionSource>("api");
+  // Questions are picked at random, so it happens after mount (not during
+  // server rendering) to keep the server HTML and the browser in sync.
+  const [questions, setQuestions] = useState<Question[] | null>(null);
   const [index, setIndex] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [score, setScore] = useState(0);
-
-  // One request per round, even when React runs this effect twice in development.
-  const requestRef = useRef<{ round: number; promise: Promise<LoadResult> } | null>(null);
+  const [finished, setFinished] = useState(false);
 
   useEffect(() => {
-    let active = true;
-    if (requestRef.current?.round !== round) {
-      requestRef.current = { round, promise: fetchFilmQuestions() };
-    }
-    requestRef.current.promise.then((result) => {
-      if (!active) return;
-      startTransition(() => {
-        setQuestions(result.questions);
-        setSource(result.source);
-        setStatus("playing");
-      });
-    });
-    return () => {
-      active = false;
-    };
-  }, [round]);
+    startTransition(() => setQuestions(pickFilmQuestions()));
+  }, []);
 
-  const answeredCount = index + (selected !== null ? 1 : 0);
+  const answeredCount = finished ? QUESTION_COUNT : index + (selected !== null ? 1 : 0);
 
   function handleAnswer(answer: string) {
-    if (selected !== null) return;
+    if (!questions || selected !== null) return;
     setSelected(answer);
     if (answer === questions[index].correctAnswer) setScore((s) => s + 1);
   }
 
   function handleNext() {
+    if (!questions) return;
     if (index + 1 >= questions.length) {
-      setStatus("finished");
+      setFinished(true);
     } else {
       setIndex((i) => i + 1);
       setSelected(null);
@@ -62,24 +38,20 @@ export function TriviaGame() {
   }
 
   function handlePlayAgain() {
-    setStatus("loading");
+    setQuestions(pickFilmQuestions());
     setIndex(0);
     setSelected(null);
     setScore(0);
-    setRound((r) => r + 1);
+    setFinished(false);
   }
 
   return (
     <div className="flex flex-col gap-6">
-      <ScoreBoard
-        score={score}
-        answered={status === "finished" ? QUESTION_COUNT : answeredCount}
-        total={QUESTION_COUNT}
-      />
+      <ScoreBoard score={score} answered={answeredCount} total={QUESTION_COUNT} />
 
-      {status === "loading" && <LoadingCard />}
+      {questions === null && <LoadingCard />}
 
-      {status === "playing" && questions[index] && (
+      {questions !== null && !finished && (
         <QuestionCard
           key={questions[index].id}
           question={questions[index]}
@@ -91,14 +63,8 @@ export function TriviaGame() {
         />
       )}
 
-      {status === "finished" && (
+      {questions !== null && finished && (
         <ResultScreen score={score} total={questions.length} onPlayAgain={handlePlayAgain} />
-      )}
-
-      {source === "offline" && status !== "loading" && (
-        <p className="text-center text-sm text-zinc-500">
-          Couldn&apos;t reach Open Trivia DB, so these are built-in film questions.
-        </p>
       )}
     </div>
   );
@@ -119,7 +85,6 @@ function LoadingCard() {
           <div key={i} className="h-14 rounded-xl bg-zinc-800" />
         ))}
       </div>
-      <p className="mt-6 text-sm text-zinc-500">Rolling the film…</p>
     </section>
   );
 }
